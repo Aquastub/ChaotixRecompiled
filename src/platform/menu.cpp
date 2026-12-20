@@ -319,6 +319,7 @@ void Menu::build_front() {
         items_.push_back({"NEW VERSION " + v, {}, [this](int) { if (hooks_.open_new_version) hooks_.open_new_version(); }});
     items_.push_back({"TIME ATTACK", {}, [this](int) { set_page(Page::TimeAttack); }});
     items_.push_back({"LEVEL SELECT", {}, [this](int) { set_page(Page::LevelSelect); }});
+    items_.push_back({"LEVEL EDITOR", {}, [this](int) { close(); if (hooks_.open_level_editor) hooks_.open_level_editor(); }});
     items_.push_back({"OPTIONS", {}, [this](int) { set_page(Page::Options); }});
     items_.push_back({"CONTROLS", {}, [this](int) { set_page(Page::Controls); }});
     items_.push_back({"MUSIC PLAYER", {}, [this](int) { set_page(Page::Music); }});
