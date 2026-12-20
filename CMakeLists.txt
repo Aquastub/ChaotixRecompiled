@@ -260,6 +260,7 @@ if(CHAOTIX_BUILD_FRONTEND)
         src/platform/sdl_setup.cpp
         src/platform/sdl_rom_import.cpp
         src/platform/menu.cpp
+        src/frontend/level_editor.cpp
         src/platform/pad_input.cpp
         src/platform/http_get.cpp
         src/platform/ui.cpp
