@@ -5406,8 +5406,8 @@ int main(int argc, char** argv) {
             case SDL_EVENT_QUIT: app.running = false; break;
             case SDL_EVENT_KEY_DOWN: if (app.level_editor.active()) app.level_editor.key(e.key.key); else handle_key(app, e.key); break;
             case SDL_EVENT_TEXT_INPUT: app.menu.on_text(e.text.text); break;
-            case SDL_EVENT_MOUSE_BUTTON_DOWN: if (app.level_editor.active() && e.button.button == SDL_BUTTON_LEFT) app.level_editor.pointer_down(e.button.x,e.button.y); break;
-            case SDL_EVENT_MOUSE_MOTION: if (app.level_editor.active()) app.level_editor.pointer_move(e.motion.x,e.motion.y); break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: if (app.level_editor.active() && e.button.button == SDL_BUTTON_LEFT) { int ww=0,wh=0,ow=0,oh=0; SDL_GetWindowSize(app.window,&ww,&wh); SDL_GetRenderOutputSize(app.renderer,&ow,&oh); app.level_editor.pointer_down(e.button.x*float(ow)/std::max(1,ww),e.button.y*float(oh)/std::max(1,wh)); } break;
+            case SDL_EVENT_MOUSE_MOTION: if (app.level_editor.active()) { int ww=0,wh=0,ow=0,oh=0; SDL_GetWindowSize(app.window,&ww,&wh); SDL_GetRenderOutputSize(app.renderer,&ow,&oh); app.level_editor.pointer_move(e.motion.x*float(ow)/std::max(1,ww),e.motion.y*float(oh)/std::max(1,wh)); } break;
             case SDL_EVENT_MOUSE_BUTTON_UP: if (app.level_editor.active()) app.level_editor.pointer_up(); break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: handle_pad_button(app, e.gbutton); break;
             case SDL_EVENT_GAMEPAD_BUTTON_UP: handle_pad_button_up(app, e.gbutton); break;
