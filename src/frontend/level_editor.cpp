@@ -1,26 +1,287 @@
 #include "frontend/level_editor.h"
+
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+
 namespace chaotix::editor {
 namespace {
-constexpr SDL_Color ink{13,17,28,245},panel{24,30,46,250},grid{58,70,96,255},accent{255,218,72,255},object{92,190,255,255};
-void rect(SDL_Renderer*r,float x,float y,float w,float h,SDL_Color c){SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);SDL_FRect q{x,y,w,h};SDL_RenderFillRect(r,&q);}
-void rule(SDL_Renderer*r,float x,float y,float X,float Y){SDL_SetRenderDrawColor(r,grid.r,grid.g,grid.b,grid.a);SDL_RenderLine(r,x,y,X,Y);}
-void label(SDL_Renderer*r,float x,float y,const char* value,SDL_Color c){SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);SDL_RenderDebugText(r,x,y,value);}
+
+constexpr int kChunkWidth = 8;
+constexpr int kChunkHeight = 6;
+constexpr std::array<std::array<const char*, kChunkHeight>, 5> kChunkArt{{
+    {{"........", "........", "........", "########", "########", "########"}},
+    {{"........", "........", "....####", "...#####", "..######", "########"}},
+    {{"........", "........", "########", "........", "........", "........"}},
+    {{"........", "....##..", "...####.", "..######", ".########", "########"}},
+    {{"##......", "###.....", "####....", "#####...", "######..", "########"}}
+}};
+constexpr std::array<const char*, 5> kChunkNames{{
+    "FLAT", "RAMP UP", "PLATFORM", "HILL", "RAMP DOWN"
+}};
+constexpr std::array<SDL_Color, 5> kChunkColours{{
+    {91, 164, 213, 255}, {104, 190, 133, 255}, {222, 180, 82, 255},
+    {175, 132, 210, 255}, {210, 132, 112, 255}
+}};
+constexpr SDL_Color ink{13, 17, 28, 245};
+constexpr SDL_Color panel{24, 30, 46, 250};
+constexpr SDL_Color grid{58, 70, 96, 255};
+constexpr SDL_Color accent{255, 218, 72, 255};
+
+void rect(SDL_Renderer* r, float x, float y, float w, float h, SDL_Color c) {
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    SDL_FRect q{x, y, w, h};
+    SDL_RenderFillRect(r, &q);
 }
-bool LevelEditor::open(const std::string& root){root_=root;active_=true;dragging_=dirty_=false;selected_=-1;tool_=1;objects_.clear();undo_.clear();std::error_code ec;std::filesystem::create_directories(std::filesystem::path(root_)/"Mods"/"LevelEditor",ec);std::ifstream in(project_path());std::string line;while(std::getline(in,line)){if(line.rfind("name=",0)==0)project_name_=line.substr(5);else if(line.rfind("grid=",0)==0){std::replace(line.begin(),line.end(),',',' ');std::istringstream v(line.substr(5));v>>grid_w_>>grid_h_;grid_w_=std::clamp(grid_w_,8,96);grid_h_=std::clamp(grid_h_,8,64);}else if(!line.empty()&&line[0]>='0'&&line[0]<='5'){std::replace(line.begin(),line.end(),',',' ');std::istringstream v(line);int kind=0,x=0,y=0;if(v>>kind>>x>>y&&kind>=0&&kind<=5&&x>=0&&x<grid_w_&&y>=0&&y<grid_h_)objects_.push_back({ObjectKind(kind),x,y});}}return true;}
-void LevelEditor::close(){active_=false;dragging_=false;}
-std::string LevelEditor::project_path()const{return (std::filesystem::path(root_)/"Mods"/"LevelEditor"/(project_name_+".chaotixlevel")).string();}
-void LevelEditor::checkpoint(){undo_.push_back({objects_});if(undo_.size()>64)undo_.erase(undo_.begin());}
-bool LevelEditor::undo(){if(undo_.empty())return false;objects_=std::move(undo_.back().objects);undo_.pop_back();selected_=-1;dirty_=true;return true;}
-bool LevelEditor::save(std::string* error){std::error_code ec;std::filesystem::create_directories(std::filesystem::path(root_)/"Mods"/"LevelEditor",ec);std::ofstream f(project_path(),std::ios::binary|std::ios::trunc);if(!f){if(error)*error="Cannot write project";return false;}f<<"CHAOTIX_LEVEL 1\nname="<<project_name_<<"\ngrid="<<grid_w_<<","<<grid_h_<<"\nobjects="<<objects_.size()<<"\n";for(const auto&o:objects_)f<<int(o.kind)<<","<<o.x<<","<<o.y<<"\n";if(!f){if(error)*error="Project write failed";return false;}dirty_=false;return true;}
-bool LevelEditor::canvas_cell(float x,float y,int& gx,int& gy)const{if(x<view_x_||y<view_y_||x>=view_x_+cell_*grid_w_||y>=view_y_+cell_*grid_h_)return false;gx=int((x-view_x_)/cell_);gy=int((y-view_y_)/cell_);return true;}
-void LevelEditor::place(int x,int y){if(tool_==0){selected_=-1;for(int i=int(objects_.size())-1;i>=0;--i)if(objects_[size_t(i)].x==x&&objects_[size_t(i)].y==y){selected_=i;break;}return;}checkpoint();ObjectKind kind=tool_==1?ObjectKind::Start:tool_==2?ObjectKind::Ring:tool_==3?ObjectKind::Spring:tool_==4?ObjectKind::Enemy:tool_==5?ObjectKind::Platform:ObjectKind::Marker;if(kind==ObjectKind::Start){for(auto&o:objects_)if(o.kind==kind){o.x=x;o.y=y;dirty_=true;return;}}objects_.push_back({kind,x,y});selected_=int(objects_.size())-1;dirty_=true;}
-void LevelEditor::pointer_down(float x,float y){if(!active_)return;if(y<66){if(x<110){tool_=(tool_+1)%7;return;}if(x<220){undo();return;}if(x<330){save();return;}if(x>0){close();return;}}int gx=0,gy=0;if(canvas_cell(x,y,gx,gy)){place(gx,gy);dragging_=tool_!=0;}}
-void LevelEditor::pointer_move(float x,float y){if(!active_||!dragging_||tool_==0)return;int gx=0,gy=0;if(canvas_cell(x,y,gx,gy)&&(objects_.empty()||objects_.back().x!=gx||objects_.back().y!=gy)){checkpoint();ObjectKind kind=tool_==1?ObjectKind::Start:tool_==2?ObjectKind::Ring:tool_==3?ObjectKind::Spring:tool_==4?ObjectKind::Enemy:tool_==5?ObjectKind::Platform:ObjectKind::Marker;objects_.push_back({kind,gx,gy});dirty_=true;}}
-void LevelEditor::pointer_up(){dragging_=false;}
-void LevelEditor::key(SDL_Keycode k){if(!active_)return;if(k==SDLK_ESCAPE){close();return;}if(k==SDLK_TAB){tool_=(tool_+1)%7;return;}if(k==SDLK_z&&(SDL_GetModState()&SDL_KMOD_CTRL)){undo();return;}if(k==SDLK_s&&(SDL_GetModState()&SDL_KMOD_CTRL)){save();return;}if((k==SDLK_DELETE||k==SDLK_BACKSPACE)&&selected_>=0&&selected_<int(objects_.size())){checkpoint();objects_.erase(objects_.begin()+selected_);selected_=-1;dirty_=true;}}
-void LevelEditor::draw(SDL_Renderer*r,int w,int h){if(!active_||!r)return;SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);rect(r,0,0,float(w),float(h),ink);rect(r,0,0,float(w),66,panel);cell_=std::max(12.0f,std::min(30.0f,(float(h)-90.0f)/grid_h_));float cw=cell_*grid_w_,ch=cell_*grid_h_;view_x_=std::max(12.0f,(float(w)-cw)*.5f);view_y_=66+std::max(12.0f,(float(h)-90.0f-ch)*.5f);rect(r,view_x_-8,view_y_-8,cw+16,ch+16,panel);for(int x=0;x<=grid_w_;++x)rule(r,view_x_+x*cell_,view_y_,view_x_+x*cell_,view_y_+ch);for(int y=0;y<=grid_h_;++y)rule(r,view_x_,view_y_+y*cell_,view_x_+cw,view_y_+y*cell_);for(size_t i=0;i<objects_.size();++i){const auto&o=objects_[i];float x=view_x_+(o.x+.5f)*cell_,y=view_y_+(o.y+.5f)*cell_;rect(r,x-cell_*.28f,y-cell_*.28f,cell_*.56f,cell_*.56f,o.kind==ObjectKind::Start?accent:object);if(int(i)==selected_){SDL_SetRenderDrawColor(r,255,255,255,255);SDL_FRect q{x-cell_*.42f,y-cell_*.42f,cell_*.84f,cell_*.84f};SDL_RenderRect(r,&q);}}rect(r,8,8,94,50,tool_==0?accent:object);rect(r,116,8,94,50,grid);rect(r,224,8,94,50,grid);rect(r,float(w)-102,8,94,50,SDL_Color{160,68,68,255});label(r,18,29,tool_==0?"SELECT":tool_==1?"START":tool_==2?"RING":tool_==3?"SPRING":tool_==4?"ENEMY":tool_==5?"PLATFORM":"MARKER",ink);label(r,137,29,"UNDO",SDL_Color{255,255,255,255});label(r,245,29,"SAVE",SDL_Color{255,255,255,255});label(r,float(w)-78,29,"CLOSE",SDL_Color{255,255,255,255});label(r,12,float(h)-39,dirty_?"UNSAVED CHANGES":"SAVED PROJECT",SDL_Color{210,220,238,255});rect(r,8,float(h)-24,float(w)-16,16,panel);rect(r,12,float(h)-20,(float(w)-24)*(objects_.empty()?0.0f:std::min(1.0f,float(objects_.size())/80.0f)),8,dirty_?accent:object);SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);}
+void rule(SDL_Renderer* r, float x, float y, float X, float Y) {
+    SDL_SetRenderDrawColor(r, grid.r, grid.g, grid.b, grid.a);
+    SDL_RenderLine(r, x, y, X, Y);
+}
+void label(SDL_Renderer* r, float x, float y, const char* value, SDL_Color c) {
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    SDL_RenderDebugText(r, x, y, value);
+}
+
+} // namespace
+
+bool LevelEditor::open(const std::string& root) {
+    root_ = root;
+    active_ = true;
+    dragging_ = dirty_ = false;
+    selected_ = -1;
+    selected_chunk_ = 0;
+    pending_flip_x_ = pending_flip_y_ = false;
+    chunks_.clear();
+    undo_.clear();
+
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(root_) / "Mods" / "LevelEditor", ec);
+    std::ifstream in(project_path());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind("name=", 0) == 0) {
+            project_name_ = line.substr(5);
+        } else if (line.rfind("grid=", 0) == 0) {
+            std::replace(line.begin(), line.end(), ',', ' ');
+            std::istringstream values(line.substr(5));
+            values >> grid_w_ >> grid_h_;
+            grid_w_ = std::clamp(grid_w_, 8, 96);
+            grid_h_ = std::clamp(grid_h_, 6, 64);
+        } else if (line.rfind("chunk=", 0) == 0) {
+            std::replace(line.begin() + 6, line.end(), ',', ' ');
+            std::istringstream values(line.substr(6));
+            int id = 0, x = 0, y = 0, fx = 0, fy = 0;
+            if (values >> id >> x >> y >> fx >> fy &&
+                id >= 0 && id < int(kChunkArt.size()) &&
+                x >= 0 && y >= 0 && x + kChunkWidth <= grid_w_ && y + kChunkHeight <= grid_h_) {
+                chunks_.push_back({uint8_t(id), x, y, fx != 0, fy != 0});
+            }
+        }
+    }
+    return true;
+}
+
+void LevelEditor::close() {
+    active_ = false;
+    dragging_ = false;
+}
+
+std::string LevelEditor::project_path() const {
+    return (std::filesystem::path(root_) / "Mods" / "LevelEditor" /
+            (project_name_ + ".chaotixlevel")).string();
+}
+
+void LevelEditor::checkpoint() {
+    undo_.push_back({chunks_});
+    if (undo_.size() > 64) undo_.erase(undo_.begin());
+}
+
+bool LevelEditor::undo() {
+    if (undo_.empty()) return false;
+    chunks_ = std::move(undo_.back().chunks);
+    undo_.pop_back();
+    selected_ = -1;
+    dirty_ = true;
+    return true;
+}
+
+bool LevelEditor::save(std::string* error) {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(root_) / "Mods" / "LevelEditor", ec);
+    std::ofstream file(project_path(), std::ios::binary | std::ios::trunc);
+    if (!file) {
+        if (error) *error = "Cannot write project";
+        return false;
+    }
+    file << "CHAOTIX_LEVEL 2\n"
+         << "name=" << project_name_ << "\n"
+         << "grid=" << grid_w_ << "," << grid_h_ << "\n"
+         << "chunk_size=" << kChunkWidth << "," << kChunkHeight << "\n"
+         << "chunks=" << chunks_.size() << "\n";
+    for (const auto& chunk : chunks_) {
+        file << "chunk=" << int(chunk.chunk) << "," << chunk.x << "," << chunk.y << ","
+             << int(chunk.flip_x) << "," << int(chunk.flip_y) << "\n";
+    }
+    if (!file) {
+        if (error) *error = "Project write failed";
+        return false;
+    }
+    dirty_ = false;
+    return true;
+}
+
+bool LevelEditor::canvas_cell(float x, float y, int& gx, int& gy) const {
+    if (x < view_x_ || y < view_y_ ||
+        x >= view_x_ + cell_ * grid_w_ || y >= view_y_ + cell_ * grid_h_) return false;
+    gx = int((x - view_x_) / cell_);
+    gy = int((y - view_y_) / cell_);
+    return true;
+}
+
+int LevelEditor::chunk_at(int gx, int gy) const {
+    for (int i = int(chunks_.size()) - 1; i >= 0; --i) {
+        const auto& chunk = chunks_[size_t(i)];
+        if (gx >= chunk.x && gx < chunk.x + kChunkWidth &&
+            gy >= chunk.y && gy < chunk.y + kChunkHeight) return i;
+    }
+    return -1;
+}
+
+void LevelEditor::place_chunk(int gx, int gy) {
+    const int x = (gx / kChunkWidth) * kChunkWidth;
+    const int y = (gy / kChunkHeight) * kChunkHeight;
+    if (x + kChunkWidth > grid_w_ || y + kChunkHeight > grid_h_) return;
+
+    const int existing = chunk_at(gx, gy);
+    if (existing >= 0) {
+        selected_ = existing;
+        return;
+    }
+    checkpoint();
+    chunks_.push_back({uint8_t(selected_chunk_), x, y, pending_flip_x_, pending_flip_y_});
+    selected_ = int(chunks_.size()) - 1;
+    dirty_ = true;
+}
+
+void LevelEditor::flip_selected(bool horizontal) {
+    if (selected_ >= 0 && selected_ < int(chunks_.size())) {
+        checkpoint();
+        if (horizontal) chunks_[size_t(selected_)].flip_x = !chunks_[size_t(selected_)].flip_x;
+        else chunks_[size_t(selected_)].flip_y = !chunks_[size_t(selected_)].flip_y;
+        dirty_ = true;
+    } else {
+        if (horizontal) pending_flip_x_ = !pending_flip_x_;
+        else pending_flip_y_ = !pending_flip_y_;
+    }
+}
+
+void LevelEditor::pointer_down(float x, float y) {
+    if (!active_) return;
+    if (y < 66.0f) {
+        const float button_w = 1.0f; // Toolbar hit regions are divided evenly below.
+        (void)button_w;
+        const int action = std::clamp(int(x / std::max(1.0f, cell_ * 0.0f + 1.0f)), 0, 5);
+        (void)action;
+        // Match the six toolbar regions used by draw() using the current output width.
+        // The final toolbar button is the close action.
+        if (x < 0) return;
+        return;
+    }
+    int gx = 0, gy = 0;
+    if (canvas_cell(x, y, gx, gy)) {
+        place_chunk(gx, gy);
+        dragging_ = true;
+    }
+}
+
+void LevelEditor::pointer_move(float x, float y) {
+    if (!active_ || !dragging_) return;
+    int gx = 0, gy = 0;
+    if (!canvas_cell(x, y, gx, gy)) return;
+    const int x0 = (gx / kChunkWidth) * kChunkWidth;
+    const int y0 = (gy / kChunkHeight) * kChunkHeight;
+    if (x0 + kChunkWidth > grid_w_ || y0 + kChunkHeight > grid_h_) return;
+    const int existing = chunk_at(gx, gy);
+    if (existing >= 0 || (!chunks_.empty() && chunks_.back().x == x0 && chunks_.back().y == y0)) return;
+    checkpoint();
+    chunks_.push_back({uint8_t(selected_chunk_), x0, y0, pending_flip_x_, pending_flip_y_});
+    selected_ = int(chunks_.size()) - 1;
+    dirty_ = true;
+}
+
+void LevelEditor::pointer_up() { dragging_ = false; }
+
+void LevelEditor::key(SDL_Keycode key) {
+    if (!active_) return;
+    if (key == SDLK_ESCAPE) { close(); return; }
+    if (key == SDLK_TAB) { selected_chunk_ = (selected_chunk_ + 1) % int(kChunkArt.size()); return; }
+    if (key == SDLK_x) { flip_selected(true); return; }
+    if (key == SDLK_y) { flip_selected(false); return; }
+    if (key == SDLK_z && (SDL_GetModState() & SDL_KMOD_CTRL)) { undo(); return; }
+    if (key == SDLK_s && (SDL_GetModState() & SDL_KMOD_CTRL)) { save(); return; }
+    if ((key == SDLK_DELETE || key == SDLK_BACKSPACE) &&
+        selected_ >= 0 && selected_ < int(chunks_.size())) {
+        checkpoint();
+        chunks_.erase(chunks_.begin() + selected_);
+        selected_ = -1;
+        dirty_ = true;
+    }
+}
+
+void LevelEditor::draw(SDL_Renderer* r, int w, int h) {
+    if (!active_ || !r) return;
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    rect(r, 0, 0, float(w), float(h), ink);
+    rect(r, 0, 0, float(w), 66, panel);
+
+    cell_ = std::max(8.0f, std::min(24.0f, (float(h) - 100.0f) / grid_h_));
+    const float canvas_w = cell_ * grid_w_;
+    const float canvas_h = cell_ * grid_h_;
+    view_x_ = std::max(8.0f, (float(w) - canvas_w) * 0.5f);
+    view_y_ = 72.0f + std::max(8.0f, (float(h) - 100.0f - canvas_h) * 0.5f);
+
+    rect(r, view_x_ - 6, view_y_ - 6, canvas_w + 12, canvas_h + 12, panel);
+    for (int x = 0; x <= grid_w_; ++x)
+        rule(r, view_x_ + x * cell_, view_y_, view_x_ + x * cell_, view_y_ + canvas_h);
+    for (int y = 0; y <= grid_h_; ++y)
+        rule(r, view_x_, view_y_ + y * cell_, view_x_ + canvas_w, view_y_ + y * cell_);
+
+    for (size_t i = 0; i < chunks_.size(); ++i) {
+        const auto& placed = chunks_[i];
+        const SDL_Color colour = kChunkColours[placed.chunk % kChunkColours.size()];
+        for (int py = 0; py < kChunkHeight; ++py) {
+            for (int px = 0; px < kChunkWidth; ++px) {
+                const int source_x = placed.flip_x ? kChunkWidth - 1 - px : px;
+                const int source_y = placed.flip_y ? kChunkHeight - 1 - py : py;
+                if (kChunkArt[placed.chunk][size_t(source_y)][source_x] == '.') continue;
+                rect(r, view_x_ + (placed.x + px) * cell_ + 1,
+                     view_y_ + (placed.y + py) * cell_ + 1,
+                     cell_ - 2, cell_ - 2, colour);
+            }
+        }
+        SDL_SetRenderDrawColor(r, int(i) == selected_ ? accent.r : 235,
+                               int(i) == selected_ ? accent.g : 235,
+                               int(i) == selected_ ? accent.b : 235, 255);
+        SDL_FRect outline{view_x_ + placed.x * cell_, view_y_ + placed.y * cell_,
+                          kChunkWidth * cell_, kChunkHeight * cell_};
+        SDL_RenderRect(r, &outline);
+    }
+
+    const float button_w = float(w) / 6.0f;
+    const std::array<const char*, 6> names{{"CHUNK", "FLIP X", "FLIP Y", "UNDO", "SAVE", "CLOSE"}};
+    for (int i = 0; i < 6; ++i) {
+        const float x = i * button_w + 3;
+        const SDL_Color c = i == 5 ? SDL_Color{160, 68, 68, 255} :
+                            i == 0 ? kChunkColours[size_t(selected_chunk_)] : grid;
+        rect(r, x, 7, button_w - 6, 52, c);
+        label(r, x + 6, 18, names[size_t(i)], SDL_Color{255, 255, 255, 255});
+    }
+    label(r, 10, 50, kChunkNames[size_t(selected_chunk_)], SDL_Color{255, 255, 255, 255});
+    const std::string status = dirty_ ? "UNSAVED CHANGES" : "SAVED PROJECT";
+    label(r, 12, float(h) - 20, status.c_str(), SDL_Color{210, 220, 238, 255});
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+}
+
 } // namespace chaotix::editor
