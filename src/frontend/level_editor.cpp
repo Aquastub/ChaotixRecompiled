@@ -180,13 +180,17 @@ void LevelEditor::flip_selected(bool horizontal) {
 void LevelEditor::pointer_down(float x, float y) {
     if (!active_) return;
     if (y < 66.0f) {
-        const float button_w = 1.0f; // Toolbar hit regions are divided evenly below.
-        (void)button_w;
-        const int action = std::clamp(int(x / std::max(1.0f, cell_ * 0.0f + 1.0f)), 0, 5);
-        (void)action;
-        // Match the six toolbar regions used by draw() using the current output width.
-        // The final toolbar button is the close action.
-        if (x < 0) return;
+        const float button_w = view_width_ / 6.0f;
+        if (button_w <= 0.0f) return;
+        const int action = std::clamp(int(x / button_w), 0, 5);
+        switch (action) {
+            case 0: selected_chunk_ = (selected_chunk_ + 1) % int(kChunkArt.size()); break;
+            case 1: flip_selected(true); break;
+            case 2: flip_selected(false); break;
+            case 3: undo(); break;
+            case 4: save(); break;
+            case 5: close(); break;
+        }
         return;
     }
     int gx = 0, gy = 0;
@@ -236,6 +240,7 @@ void LevelEditor::draw(SDL_Renderer* r, int w, int h) {
     rect(r, 0, 0, float(w), float(h), ink);
     rect(r, 0, 0, float(w), 66, panel);
 
+    view_width_ = float(w);
     cell_ = std::max(8.0f, std::min(24.0f, (float(h) - 100.0f) / grid_h_));
     const float canvas_w = cell_ * grid_w_;
     const float canvas_h = cell_ * grid_h_;
