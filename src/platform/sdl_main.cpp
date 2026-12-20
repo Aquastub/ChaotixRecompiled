@@ -89,6 +89,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -5173,7 +5174,60 @@ int main(int argc, char** argv) {
         hooks.open_new_version = [&app] {
             if (!app.new_version.empty()) SDL_OpenURL(update_check::release_page(app.new_version).c_str());
         };
-        hooks.open_level_editor = [&app] { app.level_editor.open(app.store.root()); };
+        hooks.open_level_editor = [&app] {
+            app.level_editor.set_capture_callback([&app](std::string* error) -> bool {
+                if (!app.m) {
+                    if (error) *error = "GAME NOT READY";
+                    return false;
+                }
+                const uint16_t mode = uint16_t(app.m->wram[0xDFDE] << 8 | app.m->wram[0xDFDF]);
+                if (mode != 0x18) {
+                    if (error) *error = "LOAD A REGULAR STAGE FIRST";
+                    return false;
+                }
+                const uint16_t zone = uint16_t(app.m->wram[0xDFF2] << 8 | app.m->wram[0xDFF3]);
+                const uint16_t level = uint16_t(app.m->wram[0xDFF4] << 8 | app.m->wram[0xDFF5]);
+                const auto dir = std::filesystem::path(app.store.root()) / "Mods" / "LevelEditor" / "Captures";
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                const auto path = dir / ("zone_" + std::to_string(zone) + "_level_" +
+                                         std::to_string(level) + "_frame_" +
+                                         std::to_string(app.m->frame_count) + ".chxsnap");
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                if (!out) {
+                    if (error) *error = "CANNOT WRITE STAGE CAPTURE";
+                    return false;
+                }
+                out << "CHAOTIX_STAGE_CAPTURE 1\n"
+                    << "zone=" << zone << "\n"
+                    << "level=" << level << "\n"
+                    << "mode=" << mode << "\n"
+                    << "frame=" << app.m->frame_count << "\n"
+                    << "plane_a_base=" << ((app.m->vdp.reg[2] & 0x38) << 10) << "\n"
+                    << "plane_b_base=" << ((app.m->vdp.reg[4] & 0x07) << 13) << "\n"
+                    << "plane_size=" << int(app.m->vdp.reg[16]) << "\n"
+                    << "vram_bytes=65536\nregs_bytes=32\ncram_words=64\nvsram_words=40\nwram_bytes=65536\nDATA\n";
+                out.write(reinterpret_cast<const char*>(app.m->vdp.vram), sizeof(app.m->vdp.vram));
+                out.write(reinterpret_cast<const char*>(app.m->vdp.reg), sizeof(app.m->vdp.reg));
+                for (uint16_t value : app.m->vdp.cram) {
+                    const char bytes[2] = {char(value >> 8), char(value)};
+                    out.write(bytes, 2);
+                }
+                for (uint16_t value : app.m->vdp.vsram) {
+                    const char bytes[2] = {char(value >> 8), char(value)};
+                    out.write(bytes, 2);
+                }
+                out.write(reinterpret_cast<const char*>(app.m->wram), sizeof(app.m->wram));
+                if (!out) {
+                    if (error) *error = "STAGE CAPTURE WRITE FAILED";
+                    return false;
+                }
+                LOGI("level-editor", "captured zone %u level %u to %s",
+                     unsigned(zone), unsigned(level), path.string().c_str());
+                return true;
+            });
+            app.level_editor.open(app.store.root());
+        };
         app.menu.set_hooks(std::move(hooks));
         app.menu.set_transitions(true);
     }
