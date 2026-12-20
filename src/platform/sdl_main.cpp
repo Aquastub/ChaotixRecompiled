@@ -20,6 +20,7 @@
 #include "frontend/vs_crew.h"
 #include "frontend/vs_race.h"
 #include "frontend/level_select.h"
+#include "frontend/level_editor.h"
 #include "frontend/zone_tour.h"
 #include "frontend/input_display.h"
 #include "frontend/livesplit.h"
@@ -235,6 +236,7 @@ struct App {
     bool phone_haptic_tried = false;
     std::string rumble_route[kVsMaxPlayers];
     Menu menu;
+    editor::LevelEditor level_editor;
     // Pictures of the game's zones behind the menu (issue #8), made on a
     // machine of their own and cached in the user data folder.
     MenuBackdrops backdrops;
@@ -5171,6 +5173,7 @@ int main(int argc, char** argv) {
         hooks.open_new_version = [&app] {
             if (!app.new_version.empty()) SDL_OpenURL(update_check::release_page(app.new_version).c_str());
         };
+        hooks.open_level_editor = [&app] { app.level_editor.open(app.store.root()); };
         app.menu.set_hooks(std::move(hooks));
         app.menu.set_transitions(true);
     }
@@ -5401,8 +5404,11 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
             case SDL_EVENT_QUIT: app.running = false; break;
-            case SDL_EVENT_KEY_DOWN: handle_key(app, e.key); break;
+            case SDL_EVENT_KEY_DOWN: if (app.level_editor.active()) app.level_editor.key(e.key.key); else handle_key(app, e.key); break;
             case SDL_EVENT_TEXT_INPUT: app.menu.on_text(e.text.text); break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: if (app.level_editor.active() && e.button.button == SDL_BUTTON_LEFT) app.level_editor.pointer_down(e.button.x,e.button.y); break;
+            case SDL_EVENT_MOUSE_MOTION: if (app.level_editor.active()) app.level_editor.pointer_move(e.motion.x,e.motion.y); break;
+            case SDL_EVENT_MOUSE_BUTTON_UP: if (app.level_editor.active()) app.level_editor.pointer_up(); break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: handle_pad_button(app, e.gbutton); break;
             case SDL_EVENT_GAMEPAD_BUTTON_UP: handle_pad_button_up(app, e.gbutton); break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION: handle_pad_axis(app, e.gaxis); break;
@@ -5421,6 +5427,10 @@ int main(int argc, char** argv) {
                 int w = 0, h = 0;
                 SDL_GetRenderOutputSize(app.renderer, &w, &h);
                 const float tx = e.tfinger.x * float(w), ty = e.tfinger.y * float(h);
+                if (app.level_editor.active()) {
+                    if (e.type == SDL_EVENT_FINGER_DOWN) app.level_editor.pointer_down(tx,ty); else app.level_editor.pointer_move(tx,ty);
+                    break;
+                }
                 if (app.menu.open()) {
                     if (e.type == SDL_EVENT_FINGER_DOWN) app.menu.on_touch_down(tx, ty);
                     break;
@@ -5449,6 +5459,7 @@ int main(int argc, char** argv) {
                 // The menu takes the touch, but a finger that was holding a
                 // button when it opened lets go of it here all the same, or
                 // the button stays held once the menu closes (issue #120).
+                if (app.level_editor.active()) app.level_editor.pointer_up();
                 if (app.menu.open()) app.menu.on_touch_up();
                 app.fingers.erase(e.tfinger.fingerID);
                 app.touch.lift(uint64_t(e.tfinger.fingerID));
@@ -5922,6 +5933,7 @@ int main(int argc, char** argv) {
             draw_speedrun(app, dst);
             if (app.vs.on && (!app.menu.open() || app.menu.page_name() == "vspause")) vs_draw_places(app, parts);
             app.menu.draw(app.ui, app.achievements);
+            if (app.level_editor.active()) { int ew=0,eh=0; SDL_GetRenderOutputSize(app.renderer,&ew,&eh); app.level_editor.draw(app.renderer,ew,eh); }
             for (auto& n : app.ra_test_notices) {
                 if (n.done || app.m->frame_count + app.held_frames < n.frame) continue;
                 n.done = true;
