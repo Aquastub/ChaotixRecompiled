@@ -35,6 +35,7 @@ public:
     struct Hooks {
         std::function<void()> apply_video;  // window mode / filter changed
         std::function<void()> quit;
+        std::function<void()> open_level_editor;
         // Hands control to the game's own front end, as pressing Start on the
         // title screen would have done.
         std::function<void()> start_game;
