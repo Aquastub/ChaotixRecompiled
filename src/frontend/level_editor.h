@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL3/SDL.h>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@ public:
     void pointer_up();
     bool save(std::string* error = nullptr);
     bool undo();
+    void set_capture_callback(std::function<bool(std::string*)> callback) { capture_ = std::move(callback); }
 
 private:
     struct Snapshot { std::vector<ChunkPlacement> chunks; };
@@ -50,6 +52,8 @@ private:
     float view_y_ = 0;
     float cell_ = 24;
     std::string root_;
+    std::string notice_ = "READY";
+    std::function<bool(std::string*)> capture_;
     std::string project_name_ = "untitled";
     std::vector<ChunkPlacement> chunks_;
     std::vector<Snapshot> undo_;
