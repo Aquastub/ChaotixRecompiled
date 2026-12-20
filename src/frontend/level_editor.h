@@ -45,6 +45,7 @@ private:
     int selected_chunk_ = 0;
     int grid_w_ = 32;
     int grid_h_ = 18;
+    float view_width_ = 0;
     float view_x_ = 0;
     float view_y_ = 0;
     float cell_ = 24;
