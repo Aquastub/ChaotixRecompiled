@@ -195,8 +195,9 @@ void LevelEditor::pointer_down(float x, float y) {
     }
     int gx = 0, gy = 0;
     if (canvas_cell(x, y, gx, gy)) {
+        const bool began_on_empty_space = chunk_at(gx, gy) < 0;
         place_chunk(gx, gy);
-        dragging_ = true;
+        dragging_ = began_on_empty_space;
     }
 }
 
