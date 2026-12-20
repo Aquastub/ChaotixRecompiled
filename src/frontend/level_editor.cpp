@@ -180,16 +180,26 @@ void LevelEditor::flip_selected(bool horizontal) {
 void LevelEditor::pointer_down(float x, float y) {
     if (!active_) return;
     if (y < 66.0f) {
-        const float button_w = view_width_ / 6.0f;
+        const float button_w = view_width_ / 7.0f;
         if (button_w <= 0.0f) return;
-        const int action = std::clamp(int(x / button_w), 0, 5);
+        const int action = std::clamp(int(x / button_w), 0, 6);
         switch (action) {
-            case 0: selected_chunk_ = (selected_chunk_ + 1) % int(kChunkArt.size()); break;
-            case 1: flip_selected(true); break;
-            case 2: flip_selected(false); break;
-            case 3: undo(); break;
-            case 4: save(); break;
-            case 5: close(); break;
+            case 0: selected_chunk_ = (selected_chunk_ + 1) % int(kChunkArt.size()); notice_ = kChunkNames[size_t(selected_chunk_)]; break;
+            case 1: flip_selected(true); notice_ = "FLIP X"; break;
+            case 2: flip_selected(false); notice_ = "FLIP Y"; break;
+            case 3: undo(); notice_ = "UNDO"; break;
+            case 4: {
+                std::string error;
+                const bool ok = capture_ && capture_(&error);
+                notice_ = ok ? "STAGE CAPTURED" : (error.empty() ? "LOAD A STAGE FIRST" : error);
+                break;
+            }
+            case 5: {
+                std::string error;
+                notice_ = save(&error) ? "PROJECT SAVED" : error;
+                break;
+            }
+            case 6: close(); break;
         }
         return;
     }
@@ -275,17 +285,17 @@ void LevelEditor::draw(SDL_Renderer* r, int w, int h) {
         SDL_RenderRect(r, &outline);
     }
 
-    const float button_w = float(w) / 6.0f;
-    const std::array<const char*, 6> names{{"CHUNK", "FLIP X", "FLIP Y", "UNDO", "SAVE", "CLOSE"}};
-    for (int i = 0; i < 6; ++i) {
+    const float button_w = float(w) / 7.0f;
+    const std::array<const char*, 7> names{{"CHUNK", "FLIP X", "FLIP Y", "UNDO", "CAPTURE", "SAVE", "CLOSE"}};
+    for (int i = 0; i < 7; ++i) {
         const float x = i * button_w + 3;
-        const SDL_Color c = i == 5 ? SDL_Color{160, 68, 68, 255} :
+        const SDL_Color c = i == 6 ? SDL_Color{160, 68, 68, 255} :
                             i == 0 ? kChunkColours[size_t(selected_chunk_)] : grid;
         rect(r, x, 7, button_w - 6, 52, c);
         label(r, x + 6, 18, names[size_t(i)], SDL_Color{255, 255, 255, 255});
     }
     label(r, 10, 50, kChunkNames[size_t(selected_chunk_)], SDL_Color{255, 255, 255, 255});
-    const std::string status = dirty_ ? "UNSAVED CHANGES" : "SAVED PROJECT";
+    const std::string status = dirty_ ? "UNSAVED CHANGES" : notice_;
     label(r, 12, float(h) - 20, status.c_str(), SDL_Color{210, 220, 238, 255});
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
