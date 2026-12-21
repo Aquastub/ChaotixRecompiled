@@ -232,10 +232,10 @@ void LevelEditor::key(SDL_Keycode key) {
     if (!active_) return;
     if (key == SDLK_ESCAPE) { close(); return; }
     if (key == SDLK_TAB) { selected_chunk_ = (selected_chunk_ + 1) % int(kChunkArt.size()); return; }
-    if (key == SDLK_x) { flip_selected(true); return; }
-    if (key == SDLK_y) { flip_selected(false); return; }
-    if (key == SDLK_z && (SDL_GetModState() & SDL_KMOD_CTRL)) { undo(); return; }
-    if (key == SDLK_s && (SDL_GetModState() & SDL_KMOD_CTRL)) { save(); return; }
+    if (key == SDLK_X) { flip_selected(true); return; }
+    if (key == SDLK_Y) { flip_selected(false); return; }
+    if (key == SDLK_Z && (SDL_GetModState() & SDL_KMOD_CTRL)) { undo(); return; }
+    if (key == SDLK_S && (SDL_GetModState() & SDL_KMOD_CTRL)) { save(); return; }
     if ((key == SDLK_DELETE || key == SDLK_BACKSPACE) &&
         selected_ >= 0 && selected_ < int(chunks_.size())) {
         checkpoint();
