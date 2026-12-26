@@ -46,6 +46,7 @@ TEST(LevelDocument, CollisionAndCheckpointCollectionsAreDynamic) {
 
 TEST(LevelDocument, ValidatesReferencesAndRejectsInvalidPixels) {
     LevelDocument doc;
+    doc.tiles.push_back(Tile{});
     Plane& plane = doc.planes[0];
     CHECK(resize_layout(plane, 1, 1));
     plane.blocks.push_back(Block{});
