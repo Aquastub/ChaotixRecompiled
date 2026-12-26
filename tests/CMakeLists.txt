@@ -40,6 +40,7 @@ add_executable(chaotix_tests
     test_mod_packs.cpp
     test_level_mods.cpp
     test_level_editor.cpp
+    test_level_document.cpp
     test_ghost.cpp
     test_jukebox.cpp
     test_speedrun.cpp
