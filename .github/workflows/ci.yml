@@ -107,7 +107,6 @@ jobs:
   android:
     name: Android APK (arm64-v8a)
     runs-on: ubuntu-latest
-    needs: [build, frontend, hygiene]
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java
@@ -115,10 +114,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
       - name: Install Android build tools
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;29.0.13599879" "cmake;3.22.1"
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
+            "ndk;29.0.13599879" "cmake;3.22.1"
       - name: Check out SDL3
         uses: actions/checkout@v4
         with:
@@ -138,6 +142,9 @@ jobs:
           gradle-version: '8.7'
       - name: Build debug APK
         working-directory: platforms/android
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: gradle assembleDebug -PSDL3_SOURCE_DIR=${{ github.workspace }}/_sdl3 -PSDL3_TTF_SOURCE_DIR=${{ github.workspace }}/_sdl3_ttf -PABIS=arm64-v8a
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
