@@ -1,12 +1,7 @@
 name: CI
 
-# The ROM is never available here, so CI builds the parts that do not need
-# one: the CPU cores, the runtime, the tools and the unit tests. Anything
-# that needs game code (lockstep, golden frames) runs on a developer machine
-# with CHAOTIX_ROM set.
-#
-# Only actions/checkout is used: everything else is plain CMake with each
-# runner's default generator, so there is nothing else to trust or to pin.
+# The ROM is not available in CI. Mobile artifacts are unsigned/setup builds;
+# users supply their own ROM when launching the app for the first time.
 on:
   push:
     branches: [main, master]
@@ -26,22 +21,32 @@ jobs:
           - {name: "Windows (MSVC)", os: windows-latest}
     steps:
       - uses: actions/checkout@v4
-
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCHAOTIX_BUILD_FRONTEND=OFF
-
       - name: Build
         run: cmake --build build --config Release
-
       - name: Test
         run: ctest --test-dir build --output-on-failure --build-config Release
+      - name: Collect build outputs
+        shell: bash
+        run: |
+          mkdir -p artifact
+          for f in build/chaotix_headless build/rom_analyzer build/chaotix_recomp build/Release/chaotix_headless.exe build/Release/rom_analyzer.exe build/Release/chaotix_recomp.exe; do
+            if [ -f "$f" ]; then cp "$f" artifact/; fi
+          done
+      - name: Upload tested build
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaotix-${{ runner.os }}-tools
+          path: artifact/
+          if-no-files-found: warn
+          retention-days: 14
 
   frontend:
     name: Frontend (SDL3, Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Install SDL3 build dependencies
         run: |
           sudo apt-get update
@@ -49,35 +54,39 @@ jobs:
             libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
             libwayland-dev libxkbcommon-dev wayland-protocols \
             libasound2-dev libpulse-dev libdrm-dev libgbm-dev
-
       - name: Check out SDL3
         uses: actions/checkout@v4
         with:
           repository: libsdl-org/SDL
           ref: release-3.2.24
           path: _sdl3
-
       - name: Check out SDL_ttf
         uses: actions/checkout@v4
         with:
           repository: libsdl-org/SDL_ttf
           ref: release-3.2.2
           path: _sdl3_ttf
-          submodules: recursive   # vendored FreeType and HarfBuzz
-
+          submodules: recursive
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           -DCHAOTIX_SDL3_SOURCE_DIR=${{ github.workspace }}/_sdl3
           -DCHAOTIX_SDL3_TTF_SOURCE_DIR=${{ github.workspace }}/_sdl3_ttf
-
       - name: Build
         run: cmake --build build --config Release
-
-      # This is the only job with SDL, so it is the only one that can run the
-      # menu tests.
       - name: Test
         run: ctest --test-dir build --output-on-failure --build-config Release
+      - name: Package frontend
+        run: |
+          mkdir -p artifact
+          cp build/ChaotixRecompiled artifact/ChaotixRecompiled
+          chmod +x artifact/ChaotixRecompiled
+      - name: Upload tested frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaotix-linux-frontend
+          path: artifact/
+          retention-days: 14
 
   hygiene:
     name: No game data
@@ -87,11 +96,98 @@ jobs:
       - name: Refuse ROM images and generated code
         run: |
           set -e
-          bad=$(git ls-files | grep -Ei '\.(32x|bin|gen|smd)$' || true)
+          bad=$(git ls-files | grep -Ei '\\.(32x|bin|gen|smd)$' || true)
           bad="$bad$(git ls-files 'generated/*' | grep -v '^generated/README.md$' || true)"
           if [ -n "$(echo "$bad" | tr -d '[:space:]')" ]; then
             echo "Files that must never be committed:"; echo "$bad"; exit 1
           fi
-          # A ROM would be ~3 MB; nothing tracked here comes close.
           big=$(git ls-files -z | xargs -0 -I{} sh -c 'test -f "{}" && find "{}" -size +512k -print' || true)
           if [ -n "$big" ]; then echo "Unexpectedly large tracked files:"; echo "$big"; exit 1; fi
+
+  android:
+    name: Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    needs: [build, frontend, hygiene]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android build tools
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;29.0.13599879" "cmake;3.22.1"
+      - name: Check out SDL3
+        uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.2.24
+          path: _sdl3
+      - name: Check out SDL_ttf
+        uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL_ttf
+          ref: release-3.2.2
+          path: _sdl3_ttf
+          submodules: recursive
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build debug APK
+        working-directory: platforms/android
+        run: gradle assembleDebug -PSDL3_SOURCE_DIR=${{ github.workspace }}/_sdl3 -PSDL3_TTF_SOURCE_DIR=${{ github.workspace }}/_sdl3_ttf -PABIS=arm64-v8a
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaotix-android-arm64-debug-apk
+          path: platforms/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS device build (arm64)
+    runs-on: macos-latest
+    needs: [build, frontend, hygiene]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out SDL3
+        uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.2.24
+          path: _sdl3
+      - name: Check out SDL_ttf
+        uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL_ttf
+          ref: release-3.2.2
+          path: _sdl3_ttf
+          submodules: recursive
+      - name: Configure iOS device app
+        run: >
+          cmake -S . -B build/ios -G Xcode
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_SYSROOT=iphoneos
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_BUILD_TYPE=Release
+          -DCHAOTIX_SDL3_SOURCE_DIR=${{ github.workspace }}/_sdl3
+          -DCHAOTIX_SDL3_TTF_SOURCE_DIR=${{ github.workspace }}/_sdl3_ttf
+          -DCHAOTIX_BUILD_TOOLS=OFF
+          -DCHAOTIX_BUILD_TESTS=OFF
+      - name: Build iOS app
+        run: cmake --build build/ios --config Release --target chaotix
+      - name: Package iOS app bundle
+        run: |
+          mkdir -p artifact
+          ditto build/ios/Release-iphoneos/ChaotixRecompiled.app artifact/ChaotixRecompiled-iOS-arm64.app
+          ditto -c -k --sequesterRsrc --keepParent artifact/ChaotixRecompiled-iOS-arm64.app artifact/ChaotixRecompiled-iOS-arm64.zip
+      - name: Upload iOS app
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaotix-ios-arm64-app-unsigned
+          path: artifact/ChaotixRecompiled-iOS-arm64.zip
+          if-no-files-found: error
+          retention-days: 14
