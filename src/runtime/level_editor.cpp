@@ -63,8 +63,11 @@ Edits edits_of(const Level& lv) {
     for (int p = 0; p < 2; ++p) {
         const level_mods::Plane& pl = lv.plane[size_t(p)];
         e.layout[size_t(p)] = pl.layout;
+        e.chunks[size_t(p)] = pl.chunks;
+        e.blocks[size_t(p)] = pl.blocks;
         e.bounds[size_t(p)] = {pl.left, pl.right, pl.top, pl.bottom};
     }
+    e.collision = lv.collision;
     e.objects = lv.objects;
     return e;
 }
@@ -73,11 +76,14 @@ void apply_edits(Level& lv, const Edits& e) {
     for (int p = 0; p < 2; ++p) {
         level_mods::Plane& pl = lv.plane[size_t(p)];
         pl.layout = e.layout[size_t(p)];
+        pl.chunks = e.chunks[size_t(p)];
+        pl.blocks = e.blocks[size_t(p)];
         pl.left = e.bounds[size_t(p)][0];
         pl.right = e.bounds[size_t(p)][1];
         pl.top = e.bounds[size_t(p)][2];
         pl.bottom = e.bounds[size_t(p)][3];
     }
+    lv.collision = e.collision;
     lv.objects = e.objects;
 }
 
@@ -143,9 +149,39 @@ int cell(const Level& lv, int plane, int col, int row) {
 }
 
 bool set_cell(Level& lv, int plane, int col, int row, int chunk) {
+    if (plane < 0 || plane > 1) return false;
     const int i = cell_index(lv, plane, col, row);
     if (i < 0 || chunk < 0 || chunk >= chunk_count(lv, plane) || chunk > 0xFF) return false;
     lv.plane[size_t(plane)].layout[size_t(i)] = uint8_t(chunk);
+    return true;
+}
+
+bool set_chunk_block(Level& lv, int plane, int chunk, int slot, uint16_t word) {
+    if (plane < 0 || plane > 1 || chunk < 0 || slot < 0 || slot >= level_mods::kChunkWords) return false;
+    level_mods::Plane& owner = (plane == 1 && lv.plane[1].shared_chunks) ? lv.plane[0] : lv.plane[size_t(plane)];
+    const size_t offset = size_t(chunk) * level_mods::kChunkWords + size_t(slot);
+    if (offset >= owner.chunks.size()) return false;
+    const level_mods::Plane& blocks = (plane == 1 && lv.plane[1].shared_blocks) ? lv.plane[0] : lv.plane[size_t(plane)];
+    if ((word & 0x03FF) >= blocks.blocks.size() / level_mods::kBlockWords) return false;
+    owner.chunks[offset] = word;
+    return true;
+}
+
+bool set_block_tile(Level& lv, int plane, int block, int quadrant, uint16_t word) {
+    if (plane < 0 || plane > 1 || block < 0 || quadrant < 0 || quadrant >= level_mods::kBlockWords) return false;
+    level_mods::Plane& owner = (plane == 1 && lv.plane[1].shared_blocks) ? lv.plane[0] : lv.plane[size_t(plane)];
+    const size_t offset = size_t(block) * level_mods::kBlockWords + size_t(quadrant);
+    if (offset >= owner.blocks.size()) return false;
+    owner.blocks[offset] = word;
+    return true;
+}
+
+bool set_collision(Level& lv, int block, uint8_t path0, uint8_t path1) {
+    if (block < 0 || block >= level_mods::kCollisionEntries) return false;
+    lv.collision[0][size_t(block)] = path0;
+    lv.collision[1][size_t(block)] = path1;
+    lv.collision_given[size_t(block)] = true;
+    lv.has_collision = true;
     return true;
 }
 
@@ -250,6 +286,17 @@ bool run_script(Doc& doc, const std::string& script, std::string* why) {
                    parse_dec(w[2], d[0]) && parse_dec(w[3], d[1]) && parse_hex(w[4], h[0])) {
             const int plane = (w[1] == "B" || w[1] == "b") ? 1 : 0;
             if (!set_cell(lv, plane, int(d[0]), int(d[1]), int(h[0]))) return bad("outside the layout, or no such chunk");
+        } else if (op == "chunk" && w.size() == 5 && (w[1] == "A" || w[1] == "B" || w[1] == "a" || w[1] == "b") &&
+                   parse_dec(w[2], d[0]) && parse_dec(w[3], d[1]) && parse_hex(w[4], h[0])) {
+            if (!set_chunk_block(lv, (w[1] == "B" || w[1] == "b") ? 1 : 0, int(d[0]), int(d[1]), uint16_t(h[0])))
+                return bad("no such chunk/slot, or the word refers to a block that is not present");
+        } else if (op == "block" && w.size() == 5 && (w[1] == "A" || w[1] == "B" || w[1] == "a" || w[1] == "b") &&
+                   parse_dec(w[2], d[0]) && parse_dec(w[3], d[1]) && parse_hex(w[4], h[0])) {
+            if (!set_block_tile(lv, (w[1] == "B" || w[1] == "b") ? 1 : 0, int(d[0]), int(d[1]), uint16_t(h[0])))
+                return bad("no such block/quadrant");
+        } else if (op == "collision" && w.size() == 4 && parse_dec(w[1], d[0]) && parse_hex(w[2], h[0]) && parse_hex(w[3], h[1]) &&
+                   h[0] <= 0xFF && h[1] <= 0xFF) {
+            if (!set_collision(lv, int(d[0]), uint8_t(h[0]), uint8_t(h[1]))) return bad("block is outside the collision table");
         } else if (op == "bounds" && w.size() == 6 && (w[1] == "A" || w[1] == "B" || w[1] == "a" || w[1] == "b") &&
                    parse_dec(w[2], d[0]) && parse_dec(w[3], d[1]) && parse_dec(w[4], d[2]) && parse_dec(w[5], d[3])) {
             set_bounds(lv, (w[1] == "B" || w[1] == "b") ? 1 : 0, int(d[0]), int(d[1]), int(d[2]), int(d[3]));
@@ -272,10 +319,12 @@ std::vector<std::pair<std::string, std::string>> files_to_save(const Doc& doc) {
             const char letter = char('a' + p);
             if (n == std::string("layout_") + letter + ".txt")
                 keep = doc.carry.layout[size_t(p)] || now.layout[size_t(p)] != doc.opened.layout[size_t(p)];
-            if (n == std::string("chunks_") + letter + ".txt") keep = doc.carry.chunks[size_t(p)];
-            if (n == std::string("blocks_") + letter + ".txt") keep = doc.carry.blocks[size_t(p)];
+            if (n == std::string("chunks_") + letter + ".txt")
+                keep = doc.carry.chunks[size_t(p)] || now.chunks[size_t(p)] != doc.opened.chunks[size_t(p)];
+            if (n == std::string("blocks_") + letter + ".txt")
+                keep = doc.carry.blocks[size_t(p)] || now.blocks[size_t(p)] != doc.opened.blocks[size_t(p)];
         }
-        if (n == "collision.txt") keep = doc.carry.collision;
+        if (n == "collision.txt") keep = doc.carry.collision || now.collision != doc.opened.collision;
         if (n == "objects.txt") keep = doc.carry.objects || now.objects != doc.opened.objects;
         if (keep) out.push_back(std::move(f));
     }

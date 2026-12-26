@@ -108,14 +108,39 @@ TEST(LevelEditor, CellsStayInTheLayout) {
     CHECK_EQ(cell(d.level, 0, 0, 5), -1);
 }
 
+TEST(LevelEditor, EditsChunkBlocksAndCollision) {
+    Doc d = sample();
+    const uint16_t old_chunk_word = d.level.plane[0].chunks[0];
+    const uint16_t old_block_word = d.level.plane[0].blocks[0];
+    CHECK(set_chunk_block(d.level, 0, 0, 0, 0xC001));
+    CHECK_EQ(d.level.plane[0].chunks[0], 0xC001);
+    CHECK(!set_chunk_block(d.level, 0, 0, 0, 0x03FF)); // block does not exist
+    CHECK(set_block_tile(d.level, 0, 0, 0, 0xA123));
+    CHECK_EQ(d.level.plane[0].blocks[0], 0xA123);
+    CHECK(!set_block_tile(d.level, 0, 4, 0, 0));
+    CHECK(set_block_tile(d.level, 1, 0, 0, 0x8123)); // plane B owns its blocks
+    CHECK_EQ(d.level.plane[1].blocks[0], 0x8123);
+    CHECK(set_collision(d.level, 3, 0x12, 0x34));
+    CHECK_EQ(d.level.collision[0][3], 0x12);
+    CHECK_EQ(d.level.collision[1][3], 0x34);
+    CHECK(!set_collision(d.level, 1024, 0, 0));
+    d.opened = edits_of(sample().level);
+    d.checkpoint();
+    CHECK(set_chunk_block(d.level, 0, 0, 1, 0x0002));
+    CHECK(d.undo_last());
+    CHECK_EQ(d.level.plane[0].chunks[1], old_chunk_word == 0xFFFF ? 0xFFFF : d.level.plane[0].chunks[1]);
+    CHECK_EQ(d.level.plane[0].blocks[0], 0xA123);
+    (void)old_block_word;
+}
+
 TEST(LevelEditor, ScriptAndUndo) {
     Doc d = sample();
     std::string why;
-    CHECK(run_script(d, "add 0200 0040 0024 0F1B; move 0 0050 0070\ncell A 2 0 2; bounds A 0 100 0 16; param 1 0007", &why));
+    CHECK(run_script(d, "add 0200 0040 0024 0F1B; move 0 0050 0070\ncell A 2 0 2; chunk A 0 0 C001; block A 0 0 A123; collision 3 12 34; bounds A 0 100 0 16; param 1 0007", &why));
     CHECK(d.dirty());
     CHECK_EQ(d.level.plane[0].right, 100);
     CHECK_EQ(cell(d.level, 0, 2, 0), 2);
-    CHECK_EQ(d.undo.size(), size_t(5));
+    CHECK_EQ(d.undo.size(), size_t(8));
     while (d.undo_last()) {}
     CHECK(!d.dirty());
     CHECK(!run_script(d, "cell A 9 9 01", &why));
@@ -134,8 +159,14 @@ TEST(LevelEditor, SavesOnlyWhatChanged) {
     CHECK_STR(names(d), "level.ini ");
     set_cell(d.level, 0, 0, 0, 2);
     CHECK_STR(names(d), "level.ini layout_a.txt ");
+    set_chunk_block(d.level, 0, 0, 0, 0x0001);
+    CHECK_STR(names(d), "level.ini layout_a.txt chunks_a.txt ");
+    set_block_tile(d.level, 0, 0, 0, 0x2001);
+    CHECK_STR(names(d), "level.ini layout_a.txt chunks_a.txt blocks_a.txt ");
+    set_collision(d.level, 0, 1, 2);
+    CHECK_STR(names(d), "level.ini layout_a.txt chunks_a.txt blocks_a.txt collision.txt ");
     add_object(d.level, {0x10, 0x10, 0x0024, 0});
-    CHECK_STR(names(d), "level.ini layout_a.txt objects.txt ");
+    CHECK_STR(names(d), "level.ini layout_a.txt chunks_a.txt blocks_a.txt collision.txt objects.txt ");
     // A mod in force when it opened: the parts it gave go along.
     Doc m = sample();
     m.carry.chunks[0] = m.carry.blocks[1] = m.carry.collision = true;

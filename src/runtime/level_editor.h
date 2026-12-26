@@ -53,9 +53,14 @@ struct Parts {
 // What an edit changes, kept for UNDO and for "changed since saved".
 struct Edits {
     std::array<std::vector<uint8_t>, 2> layout;
+    std::array<std::vector<uint16_t>, 2> chunks, blocks;
+    std::array<std::array<uint8_t, level_mods::kCollisionEntries>, 2> collision{};
     std::vector<Object> objects;
     std::array<std::array<int16_t, 4>, 2> bounds{};  // left, right, top, bottom
-    bool operator==(const Edits& o) const { return layout == o.layout && objects == o.objects && bounds == o.bounds; }
+    bool operator==(const Edits& o) const {
+        return layout == o.layout && chunks == o.chunks && blocks == o.blocks &&
+               collision == o.collision && objects == o.objects && bounds == o.bounds;
+    }
     bool operator!=(const Edits& o) const { return !(*this == o); }
 };
 Edits edits_of(const Level& lv);
@@ -97,6 +102,12 @@ int chunk_count(const Level& lv, int plane);
 // layout or for a chunk the plane does not have.
 bool set_cell(Level& lv, int plane, int col, int row, int chunk);
 int cell(const Level& lv, int plane, int col, int row);
+// Edit a block reference inside a chunk, or a tile word inside a block.
+// Plane B edits the shared Plane A data when the corresponding data is shared.
+bool set_chunk_block(Level& lv, int plane, int chunk, int slot, uint16_t word);
+bool set_block_tile(Level& lv, int plane, int block, int quadrant, uint16_t word);
+// Set the collision height-map indices for both movement paths of a block.
+bool set_collision(Level& lv, int block, uint8_t path0, uint8_t path1);
 
 // The game walks the object list in order of X as the camera moves, so an
 // object goes in before the first one further right; the rest keep their
