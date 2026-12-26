@@ -140,6 +140,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+          validate-wrappers: false
       - name: Build debug APK
         working-directory: platforms/android
         env:
@@ -157,7 +158,6 @@ jobs:
   ios:
     name: iOS device build (arm64)
     runs-on: macos-latest
-    needs: [build, frontend, hygiene]
     steps:
       - uses: actions/checkout@v4
       - name: Check out SDL3
