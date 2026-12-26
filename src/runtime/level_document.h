@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace chaotix::level_document {
@@ -134,6 +135,8 @@ inline bool validate(const LevelDocument& doc, std::string* error = nullptr) {
             if (height > 16) return fail("collision height is outside 0..16");
     for (size_t p = 0; p < doc.planes.size(); ++p) {
         const Plane& plane = doc.planes[p];
+        if (plane.width == 0 && plane.height == 0 && plane.layout.empty() &&
+            plane.chunks.empty() && plane.blocks.empty()) continue;
         if (!plane.width || !plane.height || plane.width > kMaxDimension || plane.height > kMaxDimension ||
             uint64_t(plane.width) * plane.height > kMaxLayoutCells ||
             plane.layout.size() != size_t(plane.width) * plane.height)
